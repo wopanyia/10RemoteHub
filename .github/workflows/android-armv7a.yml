@@ -1,0 +1,127 @@
+name: Build Android APK (arm64-v8a + armeabi-v7a)
+
+# 说明：本工作流在官方源码基础上额外产出 32 位 ARM（armeabi-v7a）支持。
+# 生成的 APK 同时包含 arm64-v8a 与 armeabi-v7a 两套 .so，32 位和 64 位手机都能装。
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - armv7-build
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    name: Android APK (debug, universal)
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Locate Android SDK
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "SDK_ROOT=$SDK_ROOT"
+          ls "$SDK_ROOT"
+          CMDLINE="$(ls -d "$SDK_ROOT"/cmdline-tools/*/bin 2>/dev/null | head -n 1 || true)"
+          if [ -z "${CMDLINE:-}" ]; then
+            echo "::error::找不到 cmdline-tools（sdkmanager）"
+            exit 1
+          fi
+          echo "CMDLINE=$CMDLINE"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$CMDLINE" >> "$GITHUB_PATH"
+
+      - name: Install SDK packages and locate NDK
+        run: |
+          set -euo pipefail
+          SDK_ROOT="$ANDROID_SDK_ROOT"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          NDK_DIR="$(ls -d "$SDK_ROOT"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "${NDK_DIR:-}" ]; then
+            echo "预装 NDK 未找到，安装 ndk;27.2.12479018"
+            sdkmanager --install "ndk;27.2.12479018" >/dev/null
+            NDK_DIR="$SDK_ROOT/ndk/27.2.12479018"
+          fi
+          echo "NDK_DIR=$NDK_DIR"
+          ls "$NDK_DIR" | head -n 5
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: v1 -> target
+          key: android-ndk-v7a
+
+      - name: Install cargo-ndk
+        run: |
+          if ! command -v cargo-ndk >/dev/null 2>&1; then
+            cargo install cargo-ndk --locked
+          fi
+          cargo ndk --version
+
+      - name: Install Gradle 8.13
+        run: |
+          set -euo pipefail
+          curl -sSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.13-bin.zip
+          sudo unzip -q /tmp/gradle.zip -d /opt
+          echo "/opt/gradle-8.13/bin" >> "$GITHUB_PATH"
+          /opt/gradle-8.13/bin/gradle --version
+
+      - name: Build Rust native libs (both ABIs)
+        working-directory: v1/apps/android
+        run: bash scripts/build_rust_android.sh
+
+      - name: Show jniLibs layout
+        working-directory: v1/apps/android/app/src/main/jniLibs
+        run: find . -type f -exec ls -lh {} \;
+
+      - name: Assemble debug APK
+        working-directory: v1/apps/android
+        run: |
+          set -euo pipefail
+          gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Verify APK contains both ABIs
+        working-directory: v1/apps/android
+        run: |
+          set -euo pipefail
+          APK="$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)"
+          echo "APK=$APK"
+          unzip -l "$APK" | grep -E 'lib/(arm64-v8a|armeabi-v7a)/' || true
+          A64=$(unzip -l "$APK" | grep -c 'lib/arm64-v8a/' || true); A64=${A64:-0}
+          V7A=$(unzip -l "$APK" | grep -c 'lib/armeabi-v7a/' || true); V7A=${V7A:-0}
+          echo "arm64-v8a 条目数: $A64 ; armeabi-v7a 条目数: $V7A"
+          if [ "$V7A" -lt 1 ]; then
+            echo "::error::APK 中没有 armeabi-v7a 的 .so"
+            exit 1
+          fi
+          ls -lh "$APK"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: 10RemoteHub-android-v7a
+          path: v1/apps/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30

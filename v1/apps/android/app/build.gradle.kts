@@ -16,7 +16,9 @@ android {
         versionName = "1.0.0"
 
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            // arm64-v8a: 官方发布使用的 64 位 ARM
+            // armeabi-v7a: 32 位 ARM（v7a），用于只支持 32 位的旧手机
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 
