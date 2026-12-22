@@ -58,3 +58,10 @@ lto = true
 codegen-units = 1
 strip = true
 opt-level = "s"
+
+# Windows 7 32 位移植（i686-win7-windows-msvc）：
+# tauri-utils 依赖的 ctor 0.8.0 用 `target_vendor = "pc"` 判定 Windows，
+# 而该自定义目标的 vendor 是 "win7"，会触发 compile_error 且 .CRT$XCU 链接段不生效。
+# vendor 版改为按 `target_os = "windows"` 判断（仅替换这两个 cfg，其余逻辑不变）。
+[patch.crates-io]
+ctor = { path = "vendor/ctor" }
