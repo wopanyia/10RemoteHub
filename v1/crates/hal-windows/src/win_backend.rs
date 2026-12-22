@@ -1712,7 +1712,9 @@ mod native {
                 if SetupDiGetSelectedDriverW(set, &mut dev_data, &mut drv) == 0 {
                     return fail(set, "SetupDiGetSelectedDriverW");
                 }
-                let desc = from_wide_nul(&drv.Description);
+                // x86 下 SP_DRVINFO_DATA_V2_W 为 packed(1)，字段不能直接取引用：先按值拷到局部变量
+                let drv_desc = drv.Description;
+                let desc = from_wide_nul(&drv_desc);
                 if desc.to_ascii_lowercase().contains("winusb") {
                     SetupDiDestroyDeviceInfoList(set);
                     return Err(WinUsbError::RestoreFailed(format!(
@@ -1935,8 +1937,11 @@ mod native {
                 let _ = SetupDiGetDeviceInstallParamsW(set, ptr::null(), &mut params);
                 params.Flags |= DI_ENUMSINGLEINF;
                 params.FlagsEx |= DI_FLAGSEX_ALLOWEXCLUDEDDRVS;
-                let copy_len = w_inf.len().min(params.DriverPath.len());
-                params.DriverPath[..copy_len].copy_from_slice(&w_inf[..copy_len]);
+                // x86 下 SP_DEVINSTALL_PARAMS_W 为 packed(1)：字段不能直接取引用，先拷到局部变量处理
+                let mut drv_path = params.DriverPath;
+                let copy_len = w_inf.len().min(drv_path.len());
+                drv_path[..copy_len].copy_from_slice(&w_inf[..copy_len]);
+                params.DriverPath = drv_path;
                 if SetupDiSetDeviceInstallParamsW(set, ptr::null(), &params) == 0 {
                     let err = GetLastError();
                     SetupDiDestroyDeviceInfoList(set);
@@ -1981,7 +1986,8 @@ mod native {
                     {
                         break;
                     }
-                    let desc = from_wide_nul(&drv.Description).to_ascii_lowercase();
+                    let drv_desc = drv.Description;
+                    let desc = from_wide_nul(&drv_desc).to_ascii_lowercase();
                     let mut detail_buf = vec![0u8; 2048];
                     let detail_ptr = detail_buf.as_mut_ptr() as *mut SP_DRVINFO_DETAIL_DATA_W;
                     (*detail_ptr).cbSize = std::mem::size_of::<SP_DRVINFO_DETAIL_DATA_W>() as u32;
