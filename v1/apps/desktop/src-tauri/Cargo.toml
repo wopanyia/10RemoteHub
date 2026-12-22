@@ -18,6 +18,10 @@ path = "src/main.rs"
 
 [features]
 mapping-e2e = ["remotehub-hal-macos/mapping-e2e"]
+# Windows 7 32 位移植版（i686-win7-windows-msvc）：
+# - 关闭 WinRT (Win8+) 依赖（Win7 无 WinRT，静态导入会让进程加载失败）
+# - 启用 custom-protocol，使 `cargo build --release` 内嵌前端 dist（等价于 tauri build）
+win7 = ["remotehub-hal-windows/win7", "tauri/custom-protocol"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

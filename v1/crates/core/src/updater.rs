@@ -66,6 +66,12 @@ pub fn current_platform_target() -> &'static str {
     {
         "win-x64"
     }
+    #[cfg(all(target_os = "windows", target_arch = "x86"))]
+    {
+        // Windows 7 32 位自建版（i686-win7-windows-msvc）。官方发布通道不含此资产，
+        // 这里只保证平台键稳定，不会误匹配 x64 安装包。
+        "win-x86"
+    }
     #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
     {
         "win-arm64"
@@ -82,6 +88,7 @@ pub fn current_platform_target() -> &'static str {
         all(target_os = "macos", target_arch = "aarch64"),
         all(target_os = "macos", target_arch = "x86_64"),
         all(target_os = "windows", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "x86"),
         all(target_os = "windows", target_arch = "aarch64"),
         all(target_os = "linux", target_arch = "x86_64"),
         all(target_os = "linux", target_arch = "aarch64"),
@@ -462,6 +469,21 @@ fn score_github_asset(name: &str, platform_target: &str) -> u32 {
             if lower.ends_with(".exe") && lower.contains("arm64") {
                 100
             } else if lower.ends_with(".msi") && lower.contains("arm64") {
+                60
+            } else {
+                0
+            }
+        }
+        "win-x86" => {
+            if lower.contains("arm64") || lower.contains("aarch64") || lower.contains("x64") {
+                0
+            } else if lower.ends_with(".exe")
+                && (lower.contains("win-x86") || (lower.contains("x86") && lower.contains("setup")))
+            {
+                100
+            } else if lower.ends_with(".exe") && (lower.contains("setup") || lower.contains("win")) {
+                80
+            } else if lower.ends_with(".zip") && lower.contains("x86") {
                 60
             } else {
                 0

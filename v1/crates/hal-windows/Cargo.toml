@@ -6,6 +6,10 @@ rust-version.workspace = true
 license = "MIT"
 description = "Windows HAL for 10RemoteHub 1.0: 6-step official winusb.inf takeover/restore, Raw Input canonicalizer, decoupled health reporting"
 
+[features]
+# Windows 7 32 位移植版（i686-win7-windows-msvc）：关闭 WinRT (Win8+) 依赖，Win7 无 WinRT。
+win7 = []
+
 [dependencies]
 remotehub-core = { path = "../core" }
 remotehub-runtime = { path = "../runtime" }

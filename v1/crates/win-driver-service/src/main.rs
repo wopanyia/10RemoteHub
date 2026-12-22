@@ -155,44 +155,46 @@ fn create_vbcable_extract_dir(zip_path: &Path) -> Result<TempDirGuard, String> {
     Ok(TempDirGuard(candidate))
 }
 
+/// VB-CABLE 安装程序文件名：64 位系统用 x64 版，32 位系统（含 Win7 x86 移植版）用 x86 版。
+#[cfg(any(target_os = "windows", test))]
+const VBCABLE_SETUP_EXE: &str = if cfg!(target_pointer_width = "64") {
+    "VBCABLE_Setup_x64.exe"
+} else {
+    "VBCABLE_Setup.exe"
+};
+
+/// 纯 Rust 解压内置 VB-CABLE 压缩包。
+/// 原来的实现依赖 `System32\tar.exe`（Win10 1803+）与 PowerShell `Expand-Archive`（需 PS 5.1，
+/// Win7 自带 PS 2.0），在 Win7 上两者都不可用，因此改为 `zip` crate 进程内解压。
 #[cfg(target_os = "windows")]
 fn extract_zip_archive(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
-    use std::process::Command;
+    use std::io::copy;
 
-    let win_dir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
-    let tar_exe = PathBuf::from(&win_dir).join("System32").join("tar.exe");
-    if tar_exe.is_file() {
-        if let Ok(out) = Command::new(&tar_exe)
-            .arg("-xf")
-            .arg(zip_path)
-            .arg("-C")
-            .arg(dest_dir)
-            .output()
-        {
-            if out.status.success() && dest_dir.join("VBCABLE_Setup_x64.exe").is_file() {
-                return Ok(());
-            }
+    let file = std::fs::File::open(zip_path)
+        .map_err(|e| format!("无法打开虚拟麦克风压缩包：{e}"))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| format!("无法读取虚拟麦克风压缩包：{e}"))?;
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("解压虚拟麦克风压缩包失败：{e}"))?;
+        // enclosed_name() 拒绝 `..`、绝对路径等越界条目，防止 zip-slip。
+        let Some(rel) = entry.enclosed_name() else {
+            return Err("虚拟麦克风压缩包包含不安全的路径，已停止解压。".to_string());
+        };
+        let dest = dest_dir.join(&rel);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&dest).map_err(|e| format!("创建解压目录失败：{e}"))?;
+            continue;
         }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建解压目录失败：{e}"))?;
+        }
+        let mut out = std::fs::File::create(&dest).map_err(|e| format!("写入解压文件失败：{e}"))?;
+        copy(&mut entry, &mut out).map_err(|e| format!("写入解压文件失败：{e}"))?;
     }
-
-    let ps_out = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            "Expand-Archive -LiteralPath $env:RH_VBCABLE_ZIP -DestinationPath $env:RH_VBCABLE_DST -Force",
-        ])
-        .env("RH_VBCABLE_ZIP", zip_path)
-        .env("RH_VBCABLE_DST", dest_dir)
-        .output()
-        .map_err(|e| format!("无法解压内置虚拟麦克风压缩包：{e}"))?;
-    if !ps_out.status.success() {
-        let stderr = String::from_utf8_lossy(&ps_out.stderr).trim().to_string();
-        return Err(format!("解压内置虚拟麦克风压缩包失败：{stderr}"));
-    }
-    if !dest_dir.join("VBCABLE_Setup_x64.exe").is_file() {
-        return Err("解压后未找到 VBCABLE_Setup_x64.exe 安装程序。".to_string());
+    if !dest_dir.join(VBCABLE_SETUP_EXE).is_file() {
+        return Err(format!("解压后未找到 {VBCABLE_SETUP_EXE} 安装程序。"));
     }
     Ok(())
 }
@@ -793,7 +795,7 @@ fn main() -> ExitCode {
 
             // Snapshot original non-VB-CABLE default speakers & microphone BEFORE driver install.
             let audio_snap = remotehub_hal_windows::snapshot_default_audio_endpoints();
-            let setup_exe = extract_guard.0.join("VBCABLE_Setup_x64.exe");
+            let setup_exe = extract_guard.0.join(VBCABLE_SETUP_EXE);
 
             let mut child = match Command::new(&setup_exe)
                 .args(["-i", "-h"])

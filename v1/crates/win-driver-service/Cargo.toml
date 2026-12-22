@@ -10,8 +10,14 @@ description = "Lightweight Windows install-time takeover & uninstall-restore hel
 name = "10RemoteHubDriverService"
 path = "src/main.rs"
 
+[features]
+# Windows 7 32 位移植版（i686-win7-windows-msvc）：关闭 WinRT 依赖并启用 Win7 驱动恢复路径。
+win7 = ["remotehub-hal-windows/win7"]
+
 [dependencies]
 remotehub-hal-windows = { path = "../hal-windows" }
 clap.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+# 纯 Rust 解压 VB-CABLE 压缩包：Win7 没有 tar.exe (Win10 1803+) 也没有 PowerShell 5 的 Expand-Archive。
+zip = { version = "2.6", default-features = false, features = ["deflate"] }

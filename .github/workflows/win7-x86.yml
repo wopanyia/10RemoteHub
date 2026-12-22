@@ -1,0 +1,173 @@
+name: Build Windows 7 32-bit portable
+
+# 说明：非官方移植版。在官方 1.0.0 源码基础上：
+# - 使用 Rust nightly 的 Tier 3 目标 i686-win7-windows-msvc（配合 -Z build-std 从源码构建适配 Win7 的标准库）
+# - win7 feature 关闭 WinRT (Win8+) 依赖，改用 Win7 可用的驱动恢复路径与纯 Rust 解压
+# - 不经过 Tauri bundler（它不认自定义 triple），cargo 直出 exe 后手工组装绿色便携包
+# 产物：10RemoteHub-1.0.0-win7-x86-portable.zip（绿色包，含 install.bat / uninstall.bat）
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - win7-x86
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build-win7-x86:
+    name: Win7 x86 portable (i686-win7-windows-msvc)
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      TARGET: i686-win7-windows-msvc
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: "1"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust nightly + rust-src
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+
+      - name: Show toolchain
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo --version
+          rustup component list --installed
+
+      - name: Cache cargo + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            v1 -> target
+            v1/apps/desktop/src-tauri -> target
+          key: win7-x86-nightly
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build frontend (vite -> dist)
+        working-directory: v1/apps/desktop
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          npm install -g pnpm@9 --registry=https://registry.npmmirror.com | Out-Null
+          pnpm --version
+          pnpm install --registry=https://registry.npmmirror.com
+          pnpm build
+          if (-not (Test-Path "dist/index.html")) { throw "frontend dist/index.html missing" }
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Build 10remotehub-cli (x86 Win7)
+        working-directory: v1
+        shell: pwsh
+        run: |
+          Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
+          cargo build --release --target $env:TARGET -Z build-std=std,panic_abort -Z build-std-features=panic_unwind -p remotehub-cli --bin 10remotehub-cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build 10RemoteHubDriverService (x86 Win7, feature win7)
+        working-directory: v1
+        shell: pwsh
+        run: |
+          Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
+          cargo build --release --target $env:TARGET -Z build-std=std,panic_abort -Z build-std-features=panic_unwind -p remotehub-win-driver-service --bin 10RemoteHubDriverService --features win7
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build 10RemoteHub.exe (x86 Win7, Tauri, feature win7)
+        working-directory: v1/apps/desktop/src-tauri
+        shell: pwsh
+        run: |
+          Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
+          cargo build --release --target $env:TARGET -Z build-std=std,panic_abort -Z build-std-features=panic_unwind --features win7 --bin 10RemoteHub
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify PE machine is x86 and no Win8+/Win10-only imports
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $files = @(
+            "v1/target/$env:TARGET/release/10remotehub-cli.exe",
+            "v1/target/$env:TARGET/release/10RemoteHubDriverService.exe",
+            "v1/apps/desktop/src-tauri/target/$env:TARGET/release/10RemoteHub.exe"
+          )
+          python v1/scripts/check_win7_imports.py @files
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage portable folder
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $t = "v1/target/$env:TARGET/release"
+          $d = "v1/apps/desktop/src-tauri/target/$env:TARGET/release"
+          $stage = "dist-win7-x86/10RemoteHub"
+          if (Test-Path "dist-win7-x86") { Remove-Item -Recurse -Force "dist-win7-x86" }
+          New-Item -ItemType Directory -Force -Path $stage, "$stage/resources", "$stage/vbcable" | Out-Null
+          Copy-Item "$t/10RemoteHubDriverService.exe" $stage -Force
+          Copy-Item "$t/10remotehub-cli.exe" $stage -Force
+          Copy-Item "$d/10RemoteHub.exe" $stage -Force
+          Copy-Item "v1/apps/desktop/src-tauri/resources/*" "$stage/resources" -Force
+          Copy-Item "v1/apps/desktop/packaging/windows-win7/install.bat" $stage -Force
+          Copy-Item "v1/apps/desktop/packaging/windows-win7/uninstall.bat" $stage -Force
+          Copy-Item "v1/apps/desktop/packaging/windows-win7/README-win7.txt" $stage -Force
+
+          # 批处理统一 CRLF（UTF-8 无 BOM）；说明文件加 UTF-8 BOM，Win7 记事本才能正确显示中文
+          foreach ($name in @("install.bat", "uninstall.bat")) {
+            $p = Join-Path $stage $name
+            $txt = ([IO.File]::ReadAllText($p, [Text.Encoding]::UTF8)) -replace "`r?`n", "`r`n"
+            [IO.File]::WriteAllText($p, $txt, (New-Object Text.UTF8Encoding($false)))
+          }
+          $rp = Join-Path $stage "README-win7.txt"
+          $rtxt = ([IO.File]::ReadAllText($rp, [Text.Encoding]::UTF8)) -replace "`r?`n", "`r`n"
+          [IO.File]::WriteAllText($rp, $rtxt, (New-Object Text.UTF8Encoding($true)))
+
+          # 官方 VB-CABLE 驱动包（原样内置，校验 SHA-256）
+          $zipUrl = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip"
+          $zipOut = Join-Path $stage "vbcable/VBCABLE_Driver_Pack45.zip"
+          try {
+            Invoke-WebRequest -Uri $zipUrl -OutFile $zipOut -UseBasicParsing -TimeoutSec 120
+          } catch {
+            Write-Host "Invoke-WebRequest failed, retry with curl.exe: $_"
+            & curl.exe -fsSL --retry 3 -o $zipOut $zipUrl
+            if ($LASTEXITCODE -ne 0) { throw "download VB-CABLE failed" }
+          }
+          $sha = (Get-FileHash $zipOut -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "VBCABLE sha256 = $sha"
+          if ($sha -ne "b950e39f01af1d04ea623c8f6d8eb9b6ea5c477c637295fabf20631c85116bfb") { throw "VB-CABLE SHA-256 mismatch: $sha" }
+
+          Get-ChildItem -Recurse $stage | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - name: Package zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = "dist-win7-x86/10RemoteHub-1.0.0-win7-x86-portable.zip"
+          if (Test-Path $zip) { Remove-Item -Force $zip }
+          $sevenZip = "C:\Program Files\7-Zip\7z.exe"
+          if (Test-Path $sevenZip) {
+            & $sevenZip a -tzip -mx=9 $zip "dist-win7-x86\10RemoteHub" | Select-Object -Last 6
+          } else {
+            Compress-Archive -Path "dist-win7-x86\10RemoteHub" -DestinationPath $zip -CompressionLevel Optimal
+          }
+          if (-not (Test-Path $zip)) { throw "zip not created" }
+          Get-Item $zip | Select-Object FullName, Length
+          (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() | Tee-Object -FilePath "dist-win7-x86/10RemoteHub-1.0.0-win7-x86-portable.zip.sha256"
+
+      - name: Upload portable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: 10RemoteHub-win7-x86-portable
+          path: |
+            dist-win7-x86/10RemoteHub-1.0.0-win7-x86-portable.zip
+            dist-win7-x86/10RemoteHub-1.0.0-win7-x86-portable.zip.sha256
+          if-no-files-found: error
+          retention-days: 30

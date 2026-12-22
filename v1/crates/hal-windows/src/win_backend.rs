@@ -380,6 +380,13 @@ mod native {
         SetupDiOpenDeviceInfoW, SetupDiSetDeviceInstallParamsW, SetupDiSetSelectedDriverW,
         SPDIT_COMPATDRIVER, SetupDiGetSelectedDriverW, SetupDiSelectBestCompatDrv,
     };
+    // Win7 移植版：DIF_REMOVE 设备移除（替代 Win10 才有的 pnputil /remove-device、/scan-devices）
+    #[cfg(feature = "win7")]
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+        CM_Reenumerate_DevNode, CM_REENUMERATE_NORMAL, DIF_REMOVE, DI_REMOVEDEVICE_GLOBAL,
+        SP_CLASSINSTALL_HEADER, SP_REMOVEDEVICE_PARAMS, SetupDiCallClassInstaller,
+        SetupDiSetClassInstallParamsW,
+    };
     use windows_sys::Win32::Foundation::{
         CloseHandle, ERROR_CANCELLED, GENERIC_READ, GENERIC_WRITE, GetLastError,
         INVALID_HANDLE_VALUE,
@@ -1763,6 +1770,71 @@ mod native {
             let _ = self.restart_devnode(instance_id);
             Some(self.verify_stock_driver(instance_id))
         }
+
+        /// Win7 版设备移除：等价于设备管理器「卸载设备」（SetupAPI DIF_REMOVE，Vista 起可用）。
+        /// 返回被移除接口的父节点 DevInst（若取得到），用于随后重新枚举。
+        #[cfg(feature = "win7")]
+        fn remove_devnode_dif_remove(instance_id: &str) -> Result<Option<u32>, WinUsbError> {
+            let w_inst = to_wide(instance_id);
+            unsafe {
+                let set = SetupDiCreateDeviceInfoList(ptr::null(), ptr::null_mut());
+                if set == 0 || set == INVALID_HANDLE_VALUE as isize {
+                    return Err(WinUsbError::RestoreFailed(format!(
+                        "SetupDiCreateDeviceInfoList failed ({})",
+                        GetLastError()
+                    )));
+                }
+                let mut dev_data: SP_DEVINFO_DATA = std::mem::zeroed();
+                dev_data.cbSize = std::mem::size_of::<SP_DEVINFO_DATA>() as u32;
+                if SetupDiOpenDeviceInfoW(set, w_inst.as_ptr(), ptr::null_mut(), 0, &mut dev_data) == 0
+                {
+                    let err = GetLastError();
+                    SetupDiDestroyDeviceInfoList(set);
+                    // ERROR_INVALID_DATA (13)：节点已不存在，按已移除处理
+                    if err == 13 {
+                        return Ok(None);
+                    }
+                    return Err(WinUsbError::RestoreFailed(format!(
+                        "SetupDiOpenDeviceInfoW failed ({err})"
+                    )));
+                }
+                let dev_inst: u32 = dev_data.DevInst;
+                let mut parent: u32 = 0;
+                let has_parent = CM_Get_Parent(&mut parent, dev_inst, 0) == CR_SUCCESS;
+                let params = SP_REMOVEDEVICE_PARAMS {
+                    ClassInstallHeader: SP_CLASSINSTALL_HEADER {
+                        cbSize: std::mem::size_of::<SP_CLASSINSTALL_HEADER>() as u32,
+                        InstallFunction: DIF_REMOVE,
+                    },
+                    Scope: DI_REMOVEDEVICE_GLOBAL,
+                    HwProfile: 0,
+                };
+                // x86 上这些结构是 packed(1)：先把头部拷到对齐的局部变量再取地址。
+                let header: SP_CLASSINSTALL_HEADER = params.ClassInstallHeader;
+                if SetupDiSetClassInstallParamsW(
+                    set,
+                    &dev_data,
+                    &header,
+                    std::mem::size_of::<SP_REMOVEDEVICE_PARAMS>() as u32,
+                ) == 0
+                {
+                    let err = GetLastError();
+                    SetupDiDestroyDeviceInfoList(set);
+                    return Err(WinUsbError::RestoreFailed(format!(
+                        "SetupDiSetClassInstallParamsW(DIF_REMOVE) failed ({err})"
+                    )));
+                }
+                let ok = SetupDiCallClassInstaller(DIF_REMOVE, set, &dev_data);
+                let err = GetLastError();
+                SetupDiDestroyDeviceInfoList(set);
+                if ok == 0 {
+                    return Err(WinUsbError::RestoreFailed(format!(
+                        "SetupDiCallClassInstaller(DIF_REMOVE) failed ({err})"
+                    )));
+                }
+                Ok(has_parent.then_some(parent))
+            }
+        }
     }
 
     impl WinUsbBackend for LiveWindowsDriverBackend {
@@ -2146,6 +2218,41 @@ mod native {
             self.list_managed_instances_checked().unwrap_or_default()
         }
 
+        /// Windows 7 移植版恢复路径：Win7 的 pnputil 没有 `/remove-device` 与 `/scan-devices`
+        /// （Win10 1903/2004 才加入），改用设备管理器同款的 SetupAPI DIF_REMOVE + 父节点重新枚举。
+        #[cfg(feature = "win7")]
+        fn restore_inbox_driver(&mut self, instance_id: &str) -> Result<(), WinUsbError> {
+            let was_present_res = locate_devnode_present_checked(instance_id);
+            if matches!(was_present_res, Ok(true)) {
+                if let Some(result) = self.restore_in_place(instance_id) {
+                    return result;
+                }
+            }
+            Self::clear_interface_guid(instance_id);
+            match Self::remove_devnode_dif_remove(instance_id) {
+                Ok(parent) => {
+                    if let Some(parent) = parent {
+                        unsafe {
+                            CM_Reenumerate_DevNode(parent, CM_REENUMERATE_NORMAL);
+                        }
+                    }
+                    if matches!(was_present_res, Ok(false)) {
+                        // 离线/已拔出的设备：移除幽灵节点后，下次插入会干净地重新枚举。
+                        return Ok(());
+                    }
+                    self.verify_stock_driver(instance_id)
+                }
+                Err(err) => {
+                    if matches!(was_present_res, Ok(false)) {
+                        // 幽灵节点无法通过 DIF_REMOVE 移除时不再报错，避免阻断卸载流程。
+                        return Ok(());
+                    }
+                    Err(err)
+                }
+            }
+        }
+
+        #[cfg(not(feature = "win7"))]
         fn restore_inbox_driver(&mut self, instance_id: &str) -> Result<(), WinUsbError> {
             let was_present_res = locate_devnode_present_checked(instance_id);
             if matches!(was_present_res, Ok(true)) {

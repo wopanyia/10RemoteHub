@@ -58,10 +58,65 @@ mod tests {
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", not(feature = "win7")))]
 pub use native::{WinBleVoice, WinBleVoiceHandle};
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "win7"))]
+pub use win7_stub::{WinBleVoice, WinBleVoiceHandle};
+
+/// Windows 7 32 位移植版：WinRT（Win8+）的 GATT 接口在 Win7 上不存在，静态导入
+/// `api-ms-win-core-winrt-l1-1-0.dll` 会让整个进程在加载阶段失败。这里保留与
+/// `native` 完全一致的 API，但所有操作均为空实现。
+/// 影响：系统自带蓝牙（第 3 类遥控器）的 ATV Voice 语音在 Win7 构建下不可用；
+/// 2.4G 接收器（第 1 类）、外接 USB 蓝牙棒直连（第 4 类）与手机扫码遥控不受影响。
+#[cfg(all(target_os = "windows", feature = "win7"))]
+mod win7_stub {
+    use super::{EtwTarget, SystemBleVoiceEvent};
+    use std::marker::PhantomData;
+
+    #[derive(Clone)]
+    pub struct WinBleVoiceHandle {
+        _priv: (),
+    }
+
+    impl WinBleVoiceHandle {
+        pub fn set_voice_active(&self, _active: bool) {}
+        pub fn set_modes(&self, _toggle: bool, _use_remote_mic: bool) {}
+        pub fn requery_caps(&self) {}
+    }
+
+    pub struct WinBleVoice {
+        _events: PhantomData<fn(SystemBleVoiceEvent)>,
+        _target: PhantomData<fn(Option<EtwTarget>)>,
+    }
+
+    impl WinBleVoice {
+        pub fn new<F, T>(_on_event: F, _on_target: T) -> Self
+        where
+            F: Fn(SystemBleVoiceEvent) + Send + Sync + 'static,
+            T: Fn(Option<EtwTarget>) + Send + Sync + 'static,
+        {
+            Self {
+                _events: PhantomData,
+                _target: PhantomData,
+            }
+        }
+
+        pub fn voice_handle(&self) -> WinBleVoiceHandle {
+            WinBleVoiceHandle { _priv: () }
+        }
+
+        pub fn set_voice_active(&self, _active: bool) {}
+
+        pub fn set_modes(&self, _toggle: bool, _use_remote_mic: bool) {}
+
+        pub fn set_enabled(&self, _enabled: bool) {}
+
+        pub fn set_wanted(&self, _wanted: Option<(u16, u16)>) {}
+    }
+}
+
+#[cfg(all(target_os = "windows", not(feature = "win7")))]
 mod native {
     use super::EtwTarget;
     use remotehub_core::system_ble_voice::{AtvLink, LinkStep, SystemBleVoiceEvent};
