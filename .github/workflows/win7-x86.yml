@@ -68,11 +68,28 @@ jobs:
           if (-not (Test-Path "dist/index.html")) { throw "frontend dist/index.html missing" }
           Get-ChildItem dist | Select-Object Name, Length
 
+      - name: Prepare Win7 link path (windows-sys 0.48 import lib)
+        working-directory: v1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # nusb 0.1.14 -> windows-sys 0.48 -> windows-targets 0.48.5 -> windows_i686_msvc 0.48.5
+          # 该 crate 的 build.rs 只在 TARGET 恰为 i686-pc-windows-msvc / i686-uwp-windows-msvc 时才输出
+          # cargo:rustc-link-search，自定义目标 i686-win7-windows-msvc 会被跳过，导致 LNK1181:
+          # cannot open input file 'windows.0.48.5.lib'。这里手工把它的 lib 目录加入链接搜索路径。
+          cargo fetch --target $env:TARGET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dir = @(Get-ChildItem -Path "$env:USERPROFILE\.cargo\registry\src\*\windows_i686_msvc-0.48.5\lib" -Directory -ErrorAction SilentlyContinue) | Select-Object -First 1
+          if (-not $dir) { throw "windows_i686_msvc-0.48.5 lib dir not found under cargo registry" }
+          Write-Host "windows_i686_msvc lib dir = $($dir.FullName)"
+          Get-ChildItem $dir.FullName | Select-Object Name, Length
+          "RUSTFLAGS=-L native=$($dir.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Build 10remotehub-cli (x86 Win7)
         working-directory: v1
         shell: pwsh
         run: |
-          Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
+          Write-Host "RUSTFLAGS=$env:RUSTFLAGS"
           cargo build --release --target $env:TARGET -Z build-std=std,panic_abort -Z build-std-features=panic-unwind,compiler-builtins-mem -p remotehub-cli --bin 10remotehub-cli
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -80,7 +97,6 @@ jobs:
         working-directory: v1
         shell: pwsh
         run: |
-          Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
           cargo build --release --target $env:TARGET -Z build-std=std,panic_abort -Z build-std-features=panic-unwind,compiler-builtins-mem -p remotehub-win-driver-service --bin 10RemoteHubDriverService --features win7
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -88,7 +104,6 @@ jobs:
         working-directory: v1/apps/desktop/src-tauri
         shell: pwsh
         run: |
-          Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
           cargo build --release --target $env:TARGET -Z build-std=std,panic_abort -Z build-std-features=panic-unwind,compiler-builtins-mem --features win7 --bin 10RemoteHub
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
