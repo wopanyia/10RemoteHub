@@ -166,13 +166,19 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $zip = "dist-win7-x86/10RemoteHub-1.0.0-win7-x86-portable.zip"
+          # 从 dist-win7-x86 目录内打包，使解压后直接得到 10RemoteHub\ 顶层目录
+          $zip = Join-Path (Get-Location) "dist-win7-x86/10RemoteHub-1.0.0-win7-x86-portable.zip"
           if (Test-Path $zip) { Remove-Item -Force $zip }
           $sevenZip = "C:\Program Files\7-Zip\7z.exe"
-          if (Test-Path $sevenZip) {
-            & $sevenZip a -tzip -mx=9 $zip "dist-win7-x86\10RemoteHub" | Select-Object -Last 6
-          } else {
-            Compress-Archive -Path "dist-win7-x86\10RemoteHub" -DestinationPath $zip -CompressionLevel Optimal
+          Push-Location "dist-win7-x86"
+          try {
+            if (Test-Path $sevenZip) {
+              & $sevenZip a -tzip -mx=9 $zip "10RemoteHub" | Select-Object -Last 6
+            } else {
+              Compress-Archive -Path "10RemoteHub" -DestinationPath $zip -CompressionLevel Optimal
+            }
+          } finally {
+            Pop-Location
           }
           if (-not (Test-Path $zip)) { throw "zip not created" }
           Get-Item $zip | Select-Object FullName, Length

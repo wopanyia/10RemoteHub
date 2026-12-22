@@ -14,6 +14,11 @@
    - 装好后无需重启。
 3. 若要装虚拟麦克风（遥控器麦克风语音输入）：Win7 需先安装 SHA-2 代码签名补丁
    KB4474419 与 KB4490628，否则 VB-CABLE 驱动会因签名不受信任而安装失败。
+4. VC++ 运行库（多数已联网更新过的 Win7 自带）：
+   本程序依赖 vcruntime140.dll 和 Universal CRT（api-ms-win-crt-*.dll）。
+   若双击 10RemoteHub.exe 弹出“计算机中丢失 vcruntime140.dll / api-ms-win-crt-runtime-l1-1-0.dll”，
+   请安装 “Microsoft Visual C++ 2015-2022 Redistributable (x86)”（vc_redist.x86.exe，
+   微软官网可下），或安装 Windows 更新 KB2999226（Universal C Runtime）。
 
 【二、安装步骤】
 1. 先把整个文件夹放到固定位置，例如 D:\10RemoteHub（不要在压缩包里直接运行）。
