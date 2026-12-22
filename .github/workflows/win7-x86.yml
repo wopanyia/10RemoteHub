@@ -60,7 +60,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          npm install -g pnpm@9 --registry=https://registry.npmmirror.com | Out-Null
+          # pnpm-workspace.yaml 只含 allowBuilds/strictDepBuilds、没有 packages 字段，需要 pnpm 10+
+          npm install -g pnpm@latest --registry=https://registry.npmmirror.com | Out-Null
           pnpm --version
           pnpm install --registry=https://registry.npmmirror.com
           pnpm build
