@@ -73,7 +73,7 @@ jobs:
         shell: pwsh
         run: |
           Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
-          cargo build --release --target $env:TARGET -Z build-std=std,panic_abort -Z build-std-features=panic_unwind -p remotehub-cli --bin 10remotehub-cli
+          cargo build --release --target $env:TARGET -Z build-std=std,panic_abort -Z build-std-features=panic-unwind,compiler-builtins-mem -p remotehub-cli --bin 10remotehub-cli
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build 10RemoteHubDriverService (x86 Win7, feature win7)
@@ -81,7 +81,7 @@ jobs:
         shell: pwsh
         run: |
           Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
-          cargo build --release --target $env:TARGET -Z build-std=std,panic_abort -Z build-std-features=panic_unwind -p remotehub-win-driver-service --bin 10RemoteHubDriverService --features win7
+          cargo build --release --target $env:TARGET -Z build-std=std,panic_abort -Z build-std-features=panic-unwind,compiler-builtins-mem -p remotehub-win-driver-service --bin 10RemoteHubDriverService --features win7
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build 10RemoteHub.exe (x86 Win7, Tauri, feature win7)
@@ -89,7 +89,7 @@ jobs:
         shell: pwsh
         run: |
           Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
-          cargo build --release --target $env:TARGET -Z build-std=std,panic_abort -Z build-std-features=panic_unwind --features win7 --bin 10RemoteHub
+          cargo build --release --target $env:TARGET -Z build-std=std,panic_abort -Z build-std-features=panic-unwind,compiler-builtins-mem --features win7 --bin 10RemoteHub
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify PE machine is x86 and no Win8+/Win10-only imports
