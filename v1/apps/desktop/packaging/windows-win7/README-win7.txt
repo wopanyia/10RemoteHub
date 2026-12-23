@@ -1,7 +1,7 @@
-10RemoteHub 1.0.0 Windows 7 32 位便携版
+10RemoteHub 1.1.1 Windows 7 32 位便携版
 ==========================================
 
-这是基于官方 1.0.0 源码（Rust + Tauri v2）自行编译的 Windows 7 SP1 32 位（x86）版本。
+这是基于官方 1.1.1 源码（Rust + Tauri v2）自行编译的 Windows 7 SP1 32 位（x86）版本，固定于此版本，后续不再跟进上游更新。
 不是官方安装包，官方只提供 Windows 10/11 64 位版本。
 
 【一、运行前提】
@@ -14,11 +14,10 @@
    - 装好后无需重启。
 3. 若要装虚拟麦克风（遥控器麦克风语音输入）：Win7 需先安装 SHA-2 代码签名补丁
    KB4474419 与 KB4490628，否则 VB-CABLE 驱动会因签名不受信任而安装失败。
-4. VC++ 运行库（多数已联网更新过的 Win7 自带）：
-   本程序依赖 vcruntime140.dll 和 Universal CRT（api-ms-win-crt-*.dll）。
-   若双击 10RemoteHub.exe 弹出“计算机中丢失 vcruntime140.dll / api-ms-win-crt-runtime-l1-1-0.dll”，
-   请安装 “Microsoft Visual C++ 2015-2022 Redistributable (x86)”（vc_redist.x86.exe，
-   微软官网可下），或安装 Windows 更新 KB2999226（Universal C Runtime）。
+4. Universal CRT（Win7 需 KB2999226，多数已联网更新过的 Win7 自带）：
+   本版已静态链接 VC 运行库（无需另装 vcruntime140.dll），但仍依赖系统 Universal CRT
+   （api-ms-win-crt-*.dll）。若双击 10RemoteHub.exe 弹出“计算机中丢失 api-ms-win-crt-runtime-l1-1-0.dll”，
+   请安装 Windows 更新 KB2999226（Universal C Runtime）。
 
 【二、安装步骤】
 1. 先把整个文件夹放到固定位置，例如 D:\10RemoteHub（不要在压缩包里直接运行）。

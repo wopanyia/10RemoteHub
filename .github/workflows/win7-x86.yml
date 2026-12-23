@@ -1,10 +1,10 @@
 name: Build Windows 7 32-bit portable
 
-# 说明：非官方移植版。在官方 1.0.0 源码基础上：
+# 说明：非官方移植版。在官方 1.1.1 源码基础上（冻结于此版本，不再跟进上游）：
 # - 使用 Rust nightly 的 Tier 3 目标 i686-win7-windows-msvc（配合 -Z build-std 从源码构建适配 Win7 的标准库）
 # - win7 feature 关闭 WinRT (Win8+) 依赖，改用 Win7 可用的驱动恢复路径与纯 Rust 解压
 # - 不经过 Tauri bundler（它不认自定义 triple），cargo 直出 exe 后手工组装绿色便携包
-# 产物：10RemoteHub-1.0.0-win7-x86-portable.zip（绿色包，含 install.bat / uninstall.bat）
+# 产物：10RemoteHub-1.1.1-win7-x86-portable.zip（绿色包，含 install.bat / uninstall.bat）
 
 on:
   workflow_dispatch:
@@ -167,7 +167,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           # 从 dist-win7-x86 目录内打包，使解压后直接得到 10RemoteHub\ 顶层目录
-          $zip = Join-Path (Get-Location) "dist-win7-x86/10RemoteHub-1.0.0-win7-x86-portable.zip"
+          $zip = Join-Path (Get-Location) "dist-win7-x86/10RemoteHub-1.1.1-win7-x86-portable.zip"
           if (Test-Path $zip) { Remove-Item -Force $zip }
           $sevenZip = "C:\Program Files\7-Zip\7z.exe"
           Push-Location "dist-win7-x86"
@@ -182,14 +182,14 @@ jobs:
           }
           if (-not (Test-Path $zip)) { throw "zip not created" }
           Get-Item $zip | Select-Object FullName, Length
-          (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() | Tee-Object -FilePath "dist-win7-x86/10RemoteHub-1.0.0-win7-x86-portable.zip.sha256"
+          (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() | Tee-Object -FilePath "dist-win7-x86/10RemoteHub-1.1.1-win7-x86-portable.zip.sha256"
 
       - name: Upload portable zip
         uses: actions/upload-artifact@v4
         with:
           name: 10RemoteHub-win7-x86-portable
           path: |
-            dist-win7-x86/10RemoteHub-1.0.0-win7-x86-portable.zip
-            dist-win7-x86/10RemoteHub-1.0.0-win7-x86-portable.zip.sha256
+            dist-win7-x86/10RemoteHub-1.1.1-win7-x86-portable.zip
+            dist-win7-x86/10RemoteHub-1.1.1-win7-x86-portable.zip.sha256
           if-no-files-found: error
           retention-days: 30
