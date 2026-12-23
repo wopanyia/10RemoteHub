@@ -2,7 +2,8 @@
 //!
 //! Invoked with:
 //! - `--install-takeover [--instance ID] [--vid HEX --pid HEX] [--out PATH]` to bind ONLY the
-//!   explicitly targeted physical USB device's interfaces (`MI_03`/`MI_04` for `0416:0602`, or the
+//!   explicitly targeted physical USB device's interfaces (`MI_01`/`MI_03`/`MI_04` for win7
+//!   `0416:0602`, `MI_03`/`MI_04` otherwise, or the
 //!   targeted Bluetooth dongle / receiver) with Microsoft's official `winusb.inf`, verifying
 //!   `DeviceInterfaceGUIDs`, keyboard safety, and truthful exit codes & JSON receipts.
 //! - `--uninstall-restore [--instance ID | --vid HEX --pid HEX | --all-managed] [--out PATH]` to
@@ -306,6 +307,10 @@ fn select_takeover_targets_inner(
                     let iface_match = if is_0416_0601 {
                         // `0416:0601` (XFRB303): bind ONLY MI_03 to WinUSB; keep MI_00/01/02/04 on HidUsb.
                         up.contains("MI_03")
+                    } else if cfg!(feature = "win7") {
+                        // Win7: MI_01 是媒体键接口，留在系统 HID 驱动上会让 Win7 原生处理音量键并播放
+                        // 「默认提示音」；同时接管 MI_01 后由程序读取并映射（配合 Core Audio 静默调音量）。
+                        up.contains("MI_01") || up.contains("MI_03") || up.contains("MI_04")
                     } else {
                         up.contains("MI_03") || up.contains("MI_04")
                     };
@@ -379,7 +384,12 @@ fn select_takeover_targets_inner(
             .into_iter()
             .filter(|id| {
                 let up = id.to_ascii_uppercase();
-                up.contains("MI_03") || up.contains("MI_04")
+                if cfg!(feature = "win7") {
+                    // Win7 还需要接管媒体键接口 MI_01（见上）。
+                    up.contains("MI_01") || up.contains("MI_03") || up.contains("MI_04")
+                } else {
+                    up.contains("MI_03") || up.contains("MI_04")
+                }
             })
             .collect()
     } else if is_0416_0601 {

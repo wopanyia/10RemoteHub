@@ -290,7 +290,67 @@ mod native {
         Ok(())
     }
 
+    /// Windows 7 直接调节系统主音量/静音（Core Audio），不注入 VK_VOLUME_* 媒体键。
+    ///
+    /// Win7 的系统音量 OSD 在每次音量变化（硬件音量键或注入音量键）时都会播放「默认提示音」
+    /// （滴/Ding）；音量键又是按住自动重复的动作（每 80ms 一次），所以按着遥控器音量键会
+    /// 滴滴响个不停。Win10/11 已无此提示音，因此只在 win7 构建里改走 Core Audio：
+    /// 静默调节默认播放端点的主音量，也不弹音量条。返回 None 表示该操作不走这条路。
+    #[cfg(feature = "win7")]
+    fn win7_adjust_volume_direct(op: &str) -> Option<Result<(), String>> {
+        use windows::core::BOOL;
+        use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+        use windows::Win32::Media::Audio::{
+            IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender,
+        };
+        use windows::Win32::System::Com::{
+            CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+        };
+        match op {
+            "volume_up" | "volume_down" | "mute" => {}
+            _ => return None,
+        }
+        unsafe {
+            // 引擎线程可能已由其它模块初始化过 COM；RPC_E_CHANGED_MODE 时照常可调用，只是不配对 CoUninitialize。
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let should_uninit = hr.is_ok();
+            let res = (|| -> windows::core::Result<()> {
+                let enumerator: IMMDeviceEnumerator =
+                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+                let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
+                let endpoint: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None)?;
+                const STEP: f32 = 0.02;
+                match op {
+                    "volume_up" => {
+                        let cur = endpoint.GetMasterVolumeLevelScalar()?;
+                        endpoint
+                            .SetMasterVolumeLevelScalar((cur + STEP).min(1.0), std::ptr::null())?;
+                    }
+                    "volume_down" => {
+                        let cur = endpoint.GetMasterVolumeLevelScalar()?;
+                        endpoint
+                            .SetMasterVolumeLevelScalar((cur - STEP).max(0.0), std::ptr::null())?;
+                    }
+                    "mute" => {
+                        let muted: BOOL = endpoint.GetMute()?;
+                        endpoint.SetMute(!muted.as_bool(), std::ptr::null())?;
+                    }
+                    _ => {}
+                }
+                Ok(())
+            })();
+            if should_uninit {
+                CoUninitialize();
+            }
+            Some(res.map_err(|e| format!("调节系统音量失败：{e}")))
+        }
+    }
+
     pub fn send_media(op: &str) -> Result<(), String> {
+        #[cfg(feature = "win7")]
+        if let Some(res) = win7_adjust_volume_direct(op) {
+            return res;
+        }
         let vk = win_media_vk(op).ok_or_else(|| format!("未知媒体操作：{op}"))?;
         let batch = [key_input(vk, true, true), key_input(vk, true, false)];
         send_inputs(&batch)

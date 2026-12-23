@@ -1483,8 +1483,10 @@ mod native {
     }
 
     /// `0416:0602` / `0416:0601` receiver as Windows sees it right now: `(plugged in, taken over)`.
-    /// For `0416:0602`, both `MI_03` and `MI_04` run on WinUSB; for `0416:0601` (XFRB303), only
-    /// `MI_03` runs on WinUSB while `MI_00/01/02/04` remain on HidUsb for regular keys.
+    /// For `0416:0602`, `MI_03` and `MI_04` run on WinUSB (win7 builds also take over the media-key
+    /// interface `MI_01`, so Win7 no longer handles remote volume keys natively and beeps);
+    /// for `0416:0601` (XFRB303), only `MI_03` runs on WinUSB while `MI_00/01/02/04` remain on
+    /// HidUsb for regular keys.
     pub fn usb_receiver_0416_state() -> (bool, bool) {
         const DN_STARTED: u32 = 0x0000_0008;
         let check_on_winusb = |instances: &[String], mi: &str| {
@@ -1505,9 +1507,16 @@ mod native {
         };
         let present_0602 = list_present_usb_instances("VID_0416&PID_0602");
         if !present_0602.is_empty() {
+            let mi01_present = present_0602
+                .iter()
+                .any(|id| id.to_ascii_uppercase().contains("&MI_01"));
+            let mi01_ok = !(cfg!(feature = "win7") && mi01_present)
+                || check_on_winusb(&present_0602, "&MI_01");
             return (
                 true,
-                check_on_winusb(&present_0602, "&MI_03") && check_on_winusb(&present_0602, "&MI_04"),
+                check_on_winusb(&present_0602, "&MI_03")
+                    && check_on_winusb(&present_0602, "&MI_04")
+                    && mi01_ok,
             );
         }
         let present_0601 = list_present_usb_instances("VID_0416&PID_0601");

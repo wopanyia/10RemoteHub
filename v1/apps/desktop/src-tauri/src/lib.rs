@@ -1034,6 +1034,23 @@ fn log_hud_placement(
     });
 }
 
+/// Whether the HUD window should ignore mouse cursor events (click-through).
+///
+/// Windows 7: `set_ignore_cursor_events(true)` makes tao 0.35.3 add
+/// `WS_EX_LAYERED | WS_EX_TRANSPARENT`, and tao never calls SetLayeredWindowAttributes /
+/// UpdateLayeredWindow. On Windows 7 a layered window stays completely invisible until one of
+/// those is called, so every HUD except the mouse-clickable grid (the only one that never got
+/// WS_EX_LAYERED) was rendered invisible: 键位速查 / 语音状态条 / 九键 / Toast. Skip click-through
+/// on the Win7 build so all HUD kinds use the same visible window as the grid; the window still
+/// has WS_EX_NOACTIVATE (`focusable: false`) so clicks cannot steal focus.
+fn hud_ignore_cursor_events(kind: &str) -> bool {
+    if cfg!(feature = "win7") {
+        false
+    } else {
+        kind != "grid"
+    }
+}
+
 fn ensure_hud_window_on_main(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     if let Some(hud) = app.get_webview_window("hud") {
         return Some(hud);
@@ -1049,7 +1066,9 @@ fn ensure_hud_window_on_main(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     cfg.visible = false;
     match WebviewWindowBuilder::from_config(app, &cfg).and_then(|b| b.build()) {
         Ok(hud) => {
-            let _ = hud.set_ignore_cursor_events(true);
+            if hud_ignore_cursor_events("") {
+                let _ = hud.set_ignore_cursor_events(true);
+            }
             #[cfg(target_os = "macos")]
             let _ = hud.set_visible_on_all_workspaces(true);
             refresh_tray_menu(app);
@@ -1165,7 +1184,7 @@ fn sync_hud_window(app: &AppHandle, snap: &HudSnapshot) {
         }
         let _ = hud.set_always_on_top(true);
         // Grid cells accept mouse clicks (parity with 0.3.2); every other HUD is click-through.
-        let _ = hud.set_ignore_cursor_events(kind != "grid");
+        let _ = hud.set_ignore_cursor_events(hud_ignore_cursor_events(kind));
         let _ = hud.show();
         return;
     }
@@ -1194,7 +1213,7 @@ fn sync_hud_window(app: &AppHandle, snap: &HudSnapshot) {
             }
         }
         let _ = hud.set_always_on_top(true);
-        let _ = hud.set_ignore_cursor_events(active_kind != "grid");
+        let _ = hud.set_ignore_cursor_events(hud_ignore_cursor_events(active_kind));
         let _ = hud.show();
     });
 }
