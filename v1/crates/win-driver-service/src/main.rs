@@ -204,6 +204,15 @@ fn emit_result(out: &Option<PathBuf>, payload: &Value) {
     if let Some(path) = out {
         let _ = std::fs::write(path, &text);
     }
+    // 追加一份结果日志到临时目录，便于排查驱动切换失败（界面只展示 message）。
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(std::env::temp_dir().join("10RemoteHub-driver-service.log"))
+    {
+        use std::io::Write as _;
+        let _ = writeln!(f, "{}", text.replace('\n', " "));
+    }
     println!("{text}");
 }
 
@@ -1106,10 +1115,22 @@ fn main() -> ExitCode {
                         report.rolled_back.len()
                     )
                 } else {
-                    format!(
-                        "驱动切换未成功（成功 {} 项，失败 {} 项），请确认管理员权限并重新插拔设备后重试。",
-                        report.ok_count, report.fail_count
-                    )
+                    let first_err = report
+                        .outcomes
+                        .iter()
+                        .find_map(|o| o.get("error").and_then(|e| e.as_str()))
+                        .unwrap_or("");
+                    if first_err.is_empty() {
+                        format!(
+                            "驱动切换未成功（成功 {} 项，失败 {} 项），请确认管理员权限并重新插拔设备后重试。",
+                            report.ok_count, report.fail_count
+                        )
+                    } else {
+                        format!(
+                            "驱动切换未成功（成功 {} 项，失败 {} 项）：{}",
+                            report.ok_count, report.fail_count, first_err
+                        )
+                    }
                 }
             } else if report.need_replug_any {
                 format!(

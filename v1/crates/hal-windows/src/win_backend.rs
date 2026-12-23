@@ -1913,6 +1913,111 @@ mod native {
         }
 
         fn install_inbox_winusb(&mut self, instance_id: &str) -> Result<bool, WinUsbError> {
+            // Windows 7 内置 winusb.inf 只是 INF 模板（Win8 起才加入 USB\MS_COMP_WINUSB 通用模型项），
+            // 直接对它 BuildDriverInfoList 枚举不到任何驱动项；Win7 必须生成按硬件 ID 定制、
+            // Include=winusb.inf / Needs=WINUSB.NT 的临时 INF 才能把 WinUSB 绑到接口上。
+            #[cfg(feature = "win7")]
+            {
+                return self.install_custom_winusb_inf(instance_id);
+            }
+            #[cfg(not(feature = "win7"))]
+            {
+                let win_dir =
+                    std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+                let inf_path = format!("{win_dir}\\INF\\winusb.inf");
+                match self.install_winusb_from_inf(instance_id, &inf_path, None) {
+                    Ok(r) => Ok(r),
+                    // 旧系统（如 Win7）内置 winusb.inf 没有可用模型项时，退回按硬件 ID 定制的 INF。
+                    Err(WinUsbError::InstallFailed { code: 2, .. }) => {
+                        self.install_custom_winusb_inf(instance_id)
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+        }
+
+        /// 生成引用系统内置 winusb.inf 的临时定制 INF（精确匹配该接口硬件 ID），供内置
+        /// winusb.inf 不含通用模型项的系统（Windows 7 / 未更新的旧 Win7）安装 WinUSB。
+        fn install_custom_winusb_inf(&mut self, instance_id: &str) -> Result<bool, WinUsbError> {
+            let hwid = instance_id
+                .trim()
+                .rsplit_once('\\')
+                .map(|(hw, _)| hw.to_ascii_uppercase())
+                .filter(|hw| hw.starts_with("USB\\"))
+                .ok_or_else(|| WinUsbError::DeviceNotFound(instance_id.to_string()))?;
+            let guid = interface_guid_for(instance_id);
+            let inf = format!(
+                "; 10RemoteHub generated WinUSB INF\r\n\
+                 [Version]\r\n\
+                 Signature=\"$Windows NT$\"\r\n\
+                 Class=USBDevice\r\n\
+                 ClassGuid={{88BAE032-5A81-49F0-BC3D-A4FF138216D6}}\r\n\
+                 Provider=%RHProvider%\r\n\
+                 DriverVer=06/21/2006,6.1.7600.16385\r\n\
+                 \r\n\
+                 [Manufacturer]\r\n\
+                 %RHProvider%=RHDevice,NTx86,NTamd64\r\n\
+                 \r\n\
+                 [RHDevice.NTx86]\r\n\
+                 %RHDeviceDesc%=RHWinUSB_Install,{hwid}\r\n\
+                 \r\n\
+                 [RHDevice.NTamd64]\r\n\
+                 %RHDeviceDesc%=RHWinUSB_Install,{hwid}\r\n\
+                 \r\n\
+                 [RHWinUSB_Install]\r\n\
+                 Include=winusb.inf\r\n\
+                 Needs=WINUSB.NT\r\n\
+                 \r\n\
+                 [RHWinUSB_Install.Services]\r\n\
+                 Include=winusb.inf\r\n\
+                 Needs=WINUSB.NT.Services\r\n\
+                 \r\n\
+                 [RHWinUSB_Install.HW]\r\n\
+                 AddReg=RHWinUSB_Install.HW.AddReg\r\n\
+                 \r\n\
+                 [RHWinUSB_Install.HW.AddReg]\r\n\
+                 HKR,,DeviceInterfaceGUIDs,0x10000,\"{guid}\"\r\n\
+                 \r\n\
+                 [ClassInstall32]\r\n\
+                 AddReg=RHClassInstall.AddReg\r\n\
+                 \r\n\
+                 [RHClassInstall.AddReg]\r\n\
+                 HKR,,,,%RHClassName%\r\n\
+                 HKR,,NoInstallClass,,1\r\n\
+                 HKR,,SilentInstall,,1\r\n\
+                 HKR,,IconPath,%REG_MULTI_SZ%,\"%systemroot%\\system32\\setupapi.dll,-20\"\r\n\
+                 \r\n\
+                 [Strings]\r\n\
+                 RHProvider=\"10RemoteHub\"\r\n\
+                 RHDevice=\"10RemoteHub WinUSB Device\"\r\n\
+                 RHDeviceDesc=\"10RemoteHub WinUSB Device\"\r\n\
+                 RHClassName=\"Universal Serial Bus devices\"\r\n",
+                hwid = hwid,
+                guid = guid
+            );
+            let dir = std::env::temp_dir().join(format!("remotehub-winusb-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).map_err(|e| WinUsbError::InstallFailed {
+                code: 2,
+                detail: format!("无法创建临时 WinUSB INF 目录：{e}"),
+            })?;
+            let inf_path = dir.join("remotehub_winusb.inf");
+            std::fs::write(&inf_path, inf.as_bytes()).map_err(|e| WinUsbError::InstallFailed {
+                code: 2,
+                detail: format!("无法写入临时 WinUSB INF：{e}"),
+            })?;
+            let inf_path_str = inf_path.to_string_lossy().to_string();
+            let res = self.install_winusb_from_inf(instance_id, &inf_path_str, Some(&hwid));
+            let _ = std::fs::remove_file(&inf_path);
+            let _ = std::fs::remove_dir(&dir);
+            res
+        }
+
+        fn install_winusb_from_inf(
+            &mut self,
+            instance_id: &str,
+            inf_path: &str,
+            expected_hwid: Option<&str>,
+        ) -> Result<bool, WinUsbError> {
             // Exact proven 0.3.2 SetupAPI official winusb.inf selection flow:
             // 1. Create DeviceInfoList -> configure DI_ENUMSINGLEINF + DI_FLAGSEX_ALLOWEXCLUDEDDRVS + winusb.inf
             // 2. Build SPDIT_CLASSDRIVER list on the set
@@ -1920,9 +2025,7 @@ mod native {
             // 4. Enumerate drivers and select `usb\ms_comp_winusb` (or `WINUSB`)
             // 5. DiInstallDevice with the explicitly selected SP_DRVINFO_DATA_V2_W
             let w_inst = to_wide(instance_id);
-            let win_dir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
-            let inf_path = format!("{win_dir}\\INF\\winusb.inf");
-            let w_inf = to_wide(&inf_path);
+            let w_inf = to_wide(inf_path);
             unsafe {
                 let set = SetupDiCreateDeviceInfoList(ptr::null(), ptr::null_mut());
                 if set == 0 || set == INVALID_HANDLE_VALUE as isize {
@@ -2007,7 +2110,11 @@ mod native {
                         hw_u16_len,
                     );
                     let hwid = from_wide_nul(hw_slice).to_ascii_lowercase();
-                    if hwid.contains("ms_comp_winusb") {
+                    let matched = match expected_hwid {
+                        Some(exp) => hwid == exp.to_ascii_lowercase(),
+                        None => hwid.contains("ms_comp_winusb"),
+                    };
+                    if matched {
                         chosen = Some(drv);
                         break;
                     }
