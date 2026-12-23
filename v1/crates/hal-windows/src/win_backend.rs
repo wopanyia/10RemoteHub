@@ -1837,104 +1837,6 @@ mod native {
                 Ok(has_parent.then_some(parent))
             }
         }
-    }
-
-    impl WinUsbBackend for LiveWindowsDriverBackend {
-        fn write_interface_guid(&mut self, instance_id: &str, guid: &str) -> Result<(), WinUsbError> {
-            let subkey = to_wide(&Self::dev_params_key(instance_id));
-            let name = to_wide("DeviceInterfaceGUIDs");
-            // REG_MULTI_SZ requires double NUL terminator
-            let mut val: Vec<u16> = OsStr::new(guid).encode_wide().collect();
-            val.push(0);
-            val.push(0);
-            unsafe {
-                let mut hkey: HKEY = ptr::null_mut();
-                let rc = RegCreateKeyW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), &mut hkey);
-                if rc != 0 {
-                    return Err(WinUsbError::InstallFailed {
-                        code: rc,
-                        detail: "无法写入 DeviceInterfaceGUIDs（需要管理员权限）".to_string(),
-                    });
-                }
-                let rc2 = RegSetValueExW(
-                    hkey,
-                    name.as_ptr(),
-                    0,
-                    REG_MULTI_SZ,
-                    val.as_ptr().cast(),
-                    (val.len() * 2) as u32,
-                );
-                RegCloseKey(hkey);
-                if rc2 != 0 {
-                    return Err(WinUsbError::InstallFailed {
-                        code: rc2,
-                        detail: "写入 DeviceInterfaceGUIDs 失败".to_string(),
-                    });
-                }
-            }
-            Ok(())
-        }
-
-        fn mark_managed(&mut self, instance_id: &str, managed: bool) -> Result<(), WinUsbError> {
-            let subkey = to_wide(&Self::dev_params_key(instance_id));
-            let name = to_wide(MANAGED_REGISTRY_TAG);
-            unsafe {
-                let mut hkey: HKEY = ptr::null_mut();
-                let rc = RegCreateKeyW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), &mut hkey);
-                if rc != 0 {
-                    return Err(WinUsbError::InstallFailed {
-                        code: rc,
-                        detail: "无法标记 10RemoteHubManaged".to_string(),
-                    });
-                }
-                let res = if managed {
-                    let one: u32 = 1;
-                    RegSetValueExW(
-                        hkey,
-                        name.as_ptr(),
-                        0,
-                        REG_DWORD,
-                        (&one as *const u32).cast(),
-                        4,
-                    )
-                } else {
-                    let d = RegDeleteValueW(hkey, name.as_ptr());
-                    if d == 2 { 0 } else { d }
-                };
-                RegCloseKey(hkey);
-                if res != 0 {
-                    return Err(WinUsbError::InstallFailed {
-                        code: res,
-                        detail: "更新 10RemoteHubManaged 标记失败".to_string(),
-                    });
-                }
-            }
-            Ok(())
-        }
-
-        fn install_inbox_winusb(&mut self, instance_id: &str) -> Result<bool, WinUsbError> {
-            // Windows 7 内置 winusb.inf 只是 INF 模板（Win8 起才加入 USB\MS_COMP_WINUSB 通用模型项），
-            // 直接对它 BuildDriverInfoList 枚举不到任何驱动项；Win7 必须生成按硬件 ID 定制、
-            // Include=winusb.inf / Needs=WINUSB.NT 的临时 INF 才能把 WinUSB 绑到接口上。
-            #[cfg(feature = "win7")]
-            {
-                return self.install_custom_winusb_inf(instance_id);
-            }
-            #[cfg(not(feature = "win7"))]
-            {
-                let win_dir =
-                    std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
-                let inf_path = format!("{win_dir}\\INF\\winusb.inf");
-                match self.install_winusb_from_inf(instance_id, &inf_path, None) {
-                    Ok(r) => Ok(r),
-                    // 旧系统（如 Win7）内置 winusb.inf 没有可用模型项时，退回按硬件 ID 定制的 INF。
-                    Err(WinUsbError::InstallFailed { code: 2, .. }) => {
-                        self.install_custom_winusb_inf(instance_id)
-                    }
-                    Err(e) => Err(e),
-                }
-            }
-        }
 
         /// 生成引用系统内置 winusb.inf 的临时定制 INF（精确匹配该接口硬件 ID），供内置
         /// winusb.inf 不含通用模型项的系统（Windows 7 / 未更新的旧 Win7）安装 WinUSB。
@@ -2159,6 +2061,101 @@ mod native {
                     });
                 }
                 Ok(need_reboot != 0)
+            }
+        }
+
+    }
+
+    impl WinUsbBackend for LiveWindowsDriverBackend {
+        fn write_interface_guid(&mut self, instance_id: &str, guid: &str) -> Result<(), WinUsbError> {
+            let subkey = to_wide(&Self::dev_params_key(instance_id));
+            let name = to_wide("DeviceInterfaceGUIDs");
+            // REG_MULTI_SZ requires double NUL terminator
+            let mut val: Vec<u16> = OsStr::new(guid).encode_wide().collect();
+            val.push(0);
+            val.push(0);
+            unsafe {
+                let mut hkey: HKEY = ptr::null_mut();
+                let rc = RegCreateKeyW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), &mut hkey);
+                if rc != 0 {
+                    return Err(WinUsbError::InstallFailed {
+                        code: rc,
+                        detail: "无法写入 DeviceInterfaceGUIDs（需要管理员权限）".to_string(),
+                    });
+                }
+                let rc2 = RegSetValueExW(
+                    hkey,
+                    name.as_ptr(),
+                    0,
+                    REG_MULTI_SZ,
+                    val.as_ptr().cast(),
+                    (val.len() * 2) as u32,
+                );
+                RegCloseKey(hkey);
+                if rc2 != 0 {
+                    return Err(WinUsbError::InstallFailed {
+                        code: rc2,
+                        detail: "写入 DeviceInterfaceGUIDs 失败".to_string(),
+                    });
+                }
+            }
+            Ok(())
+        }
+
+        fn mark_managed(&mut self, instance_id: &str, managed: bool) -> Result<(), WinUsbError> {
+            let subkey = to_wide(&Self::dev_params_key(instance_id));
+            let name = to_wide(MANAGED_REGISTRY_TAG);
+            unsafe {
+                let mut hkey: HKEY = ptr::null_mut();
+                let rc = RegCreateKeyW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), &mut hkey);
+                if rc != 0 {
+                    return Err(WinUsbError::InstallFailed {
+                        code: rc,
+                        detail: "无法标记 10RemoteHubManaged".to_string(),
+                    });
+                }
+                let res = if managed {
+                    let one: u32 = 1;
+                    RegSetValueExW(
+                        hkey,
+                        name.as_ptr(),
+                        0,
+                        REG_DWORD,
+                        (&one as *const u32).cast(),
+                        4,
+                    )
+                } else {
+                    let d = RegDeleteValueW(hkey, name.as_ptr());
+                    if d == 2 { 0 } else { d }
+                };
+                RegCloseKey(hkey);
+                if res != 0 {
+                    return Err(WinUsbError::InstallFailed {
+                        code: res,
+                        detail: "更新 10RemoteHubManaged 标记失败".to_string(),
+                    });
+                }
+            }
+            Ok(())
+        }
+
+        fn install_inbox_winusb(&mut self, instance_id: &str) -> Result<bool, WinUsbError> {
+            // Windows 7 内置 winusb.inf 只是 INF 模板（Win8 起才加入 USB\MS_COMP_WINUSB 通用模型项），
+            // 直接对它 BuildDriverInfoList 枚举不到任何驱动项；Win7 必须生成按硬件 ID 定制、
+            // Include=winusb.inf / Needs=WINUSB.NT 的临时 INF 才能把 WinUSB 绑到接口上。
+            if cfg!(feature = "win7") {
+                return self.install_custom_winusb_inf(instance_id);
+            }
+            let win_dir =
+                std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+            let inf_path = format!("{win_dir}\\INF\\winusb.inf");
+            match self.install_winusb_from_inf(instance_id, &inf_path, None) {
+                Ok(r) => Ok(r),
+                // 旧系统（如 Win7）内置 winusb.inf 没有可用模型项时，退回按硬件 ID 定制的 INF。
+                Err(WinUsbError::InstallFailed { code: 2, .. }) => {
+                    self.install_custom_winusb_inf(instance_id)
+                }
+                Err(e) => Err(e),
             }
         }
 
